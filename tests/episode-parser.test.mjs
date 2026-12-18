@@ -79,4 +79,24 @@ test('buildDownloadPath sanitizes series title and formats season folder', () =>
 
   const cleaned = parser.inferSeriesTitle('Star: Odyssey? (2025) - Download All Episodes');
   assert.equal(cleaned, 'Star Odyssey');
+
+  const nkiriTitle = parser.inferSeriesTitle('DOWNLOAD Only Murders in the Building S03 (Complete) | TV Series');
+  assert.equal(nkiriTitle, 'Only Murders in the Building S03');
+});
+
+test('analyzeCandidateLink and isIntermediateHosterUrl handle downloadwella and wetafiles links', () => {
+  const hosterUrl = 'https://downloadwella.com/h2bl32kfcvu5/Only.Murders.in.the.Building.S03E01.(NKIRI.COM).mkv.html';
+  const parsed = parser.analyzeCandidateLink({
+    url: hosterUrl,
+    text: 'Download Episode',
+    downloadAttr: '',
+    titleAttr: '',
+    contextText: 'Episode 1 Download Episode'
+  });
+
+  assert.ok(parsed);
+  assert.equal(parsed.code, 'S03E01');
+  assert.equal(parsed.ext, '.mkv');
+  assert.equal(parser.isIntermediateHosterUrl(hosterUrl), true);
+  assert.equal(parser.isIntermediateHosterUrl('https://cdn.example.com/S03E01.mkv'), false);
 });

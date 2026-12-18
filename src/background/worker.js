@@ -45,6 +45,89 @@ if (typeof importScripts === 'function' && !globalThis.EBD?.parser) {
     }
   }
 
+  async function resolveHosterUrl(url, expectedCode) {
+    const tab = await api.tabs.create({ url, active: false });
+    const tabId = tab.id;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer = null;
+
+      function cleanup() {
+        api.tabs.onUpdated.removeListener(onUpdated);
+        if (timer) clearTimeout(timer);
+        api.tabs.remove(tabId).catch(() => {});
+      }
+
+      function finishOk(directUrl) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(directUrl);
+      }
+
+      function finishErr(msg) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(msg));
+      }
+
+      timer = setTimeout(() => {
+        finishErr('Hoster resolution timed out');
+      }, 35000);
+
+      async function onUpdated(updatedTabId, changeInfo) {
+        if (settled || updatedTabId !== tabId || changeInfo.status !== 'complete') return;
+
+        try {
+          const res = await api.tabs.sendMessage(tabId, {
+            type: 'RESOLVE_HOSTER_LINK',
+            expectedCode
+          });
+
+          if (res?.status === 'resolved' && res.directUrl) {
+            finishOk(res.directUrl);
+          } else if (res?.status === 'submitted') {
+            // Wait for the next page load (Step 2) on the same tab
+          } else if (res?.status === 'captcha_required') {
+            finishErr('CAPTCHA required on hoster page');
+          } else {
+            finishErr(res?.error || 'Could not find direct download link on hoster page');
+          }
+        } catch (err) {
+          // Content script may still be initializing; ignore until timeout unless fatal
+        }
+      }
+
+      api.tabs.onUpdated.addListener(onUpdated);
+    });
+  }
+
+  async function resolveAndDownload(item) {
+    try {
+      const directUrl = await resolveHosterUrl(item.url, item.code);
+      const stillInQueue = state.items.find((i) => i.id === item.id);
+      if (!stillInQueue || state.paused) return;
+
+      item.status = 'downloading';
+      item.error = null;
+      const downloadId = await api.downloads.download({
+        url: directUrl,
+        filename: item.relativePath,
+        conflictAction: 'uniquify',
+        saveAs: false
+      });
+      item.downloadId = downloadId;
+      await saveState();
+    } catch (err) {
+      item.status = 'failed';
+      item.error = err?.message || 'Hoster resolution failed';
+      await saveState();
+      pumpQueue();
+    }
+  }
+
   async function pumpQueue() {
     if (pumping) return;
     pumping = true;
@@ -52,29 +135,36 @@ if (typeof importScripts === 'function' && !globalThis.EBD?.parser) {
       await ensureLoaded();
       if (state.paused) return;
 
-      const activeCount = state.items.filter((i) => i.status === 'downloading').length;
+      const activeCount = state.items.filter(
+        (i) => i.status === 'downloading' || i.status === 'resolving'
+      ).length;
       let slots = Math.max(0, state.concurrency - activeCount);
 
       while (slots > 0) {
         const nextItem = state.items.find((i) => i.status === 'queued');
         if (!nextItem) break;
 
-        nextItem.status = 'downloading';
         nextItem.error = null;
         slots -= 1;
 
-        try {
-          const downloadId = await api.downloads.download({
-            url: nextItem.url,
-            filename: nextItem.relativePath,
-            conflictAction: 'uniquify',
-            saveAs: false
-          });
-          nextItem.downloadId = downloadId;
-        } catch (err) {
-          nextItem.status = 'failed';
-          nextItem.error = err?.message || 'Download failed to start';
-          slots += 1;
+        if (parser.isIntermediateHosterUrl(nextItem.url)) {
+          nextItem.status = 'resolving';
+          resolveAndDownload(nextItem);
+        } else {
+          nextItem.status = 'downloading';
+          try {
+            const downloadId = await api.downloads.download({
+              url: nextItem.url,
+              filename: nextItem.relativePath,
+              conflictAction: 'uniquify',
+              saveAs: false
+            });
+            nextItem.downloadId = downloadId;
+          } catch (err) {
+            nextItem.status = 'failed';
+            nextItem.error = err?.message || 'Download failed to start';
+            slots += 1;
+          }
         }
       }
 
@@ -121,7 +211,7 @@ if (typeof importScripts === 'function' && !globalThis.EBD?.parser) {
 
         const existingActiveUrls = new Set(
           state.items
-            .filter((i) => i.status === 'queued' || i.status === 'downloading')
+            .filter((i) => i.status === 'queued' || i.status === 'resolving' || i.status === 'downloading')
             .map((i) => i.url)
         );
 
@@ -184,7 +274,7 @@ if (typeof importScripts === 'function' && !globalThis.EBD?.parser) {
 
       case 'CLEAR_COMPLETED': {
         state.items = state.items.filter(
-          (i) => i.status === 'queued' || i.status === 'downloading' || i.status === 'failed'
+          (i) => i.status === 'queued' || i.status === 'resolving' || i.status === 'downloading' || i.status === 'failed'
         );
         await saveState();
         return { state };

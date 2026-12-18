@@ -6,7 +6,8 @@
   "permissions": [
     "activeTab",
     "downloads",
-    "storage"
+    "storage",
+    "tabs"
   ],
   "action": {
     "default_popup": "popup/popup.html",
@@ -30,7 +31,8 @@
       "js": [
         "shared/browser-api.js",
         "shared/episode-parser.js",
-        "content/detector.js"
+        "content/detector.js",
+        "content/hoster-resolver.js"
       ],
       "run_at": "document_idle"
     }

@@ -4,8 +4,10 @@
   const root = global.EBD || (global.EBD = {});
 
   const VIDEO_EXT_RE = /\.(mp4|mkv|avi|webm|mov|m4v|ts|flv|wmv)(?:[?#]|$)/i;
+  const HOSTED_VIDEO_EXT_RE = /\.(mp4|mkv|avi|webm|mov|m4v|ts|flv|wmv)\.html?(?:[?#]|$)/i;
   const ARCHIVE_EXT_RE = /\.(zip|rar|7z)(?:[?#]|$)/i;
   const SUBTITLE_EXT_RE = /\.(srt|vtt|ass|ssa|sub)(?:[?#]|$)/i;
+  const KNOWN_HOSTER_RE = /^https?:\/\/([^/]+\.)?(downloadwella\.com|wetafiles\.com)\//i;
 
   const SXXEXX_RE = /\bS(\d{1,2})[\s._-]*E(\d{1,3})\b/i;
   const X_FORMAT_RE = /\b(\d{1,2})x(\d{1,3})\b/i;
@@ -41,10 +43,24 @@
     for (const item of candidates) {
       const videoMatch = item.match(VIDEO_EXT_RE);
       if (videoMatch) return `.${videoMatch[1].toLowerCase()}`;
+      const hostedMatch = item.match(HOSTED_VIDEO_EXT_RE);
+      if (hostedMatch) return `.${hostedMatch[1].toLowerCase()}`;
       const archiveMatch = item.match(ARCHIVE_EXT_RE);
       if (archiveMatch) return `.${archiveMatch[1].toLowerCase()}`;
     }
     return '.mp4';
+  }
+
+  /**
+   * Determine whether a URL points to an intermediate hoster HTML page rather than a direct file.
+   */
+  function isIntermediateHosterUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    if (HOSTED_VIDEO_EXT_RE.test(url)) return true;
+    if (KNOWN_HOSTER_RE.test(url) && !VIDEO_EXT_RE.test(url) && !ARCHIVE_EXT_RE.test(url)) {
+      return true;
+    }
+    return /\.html?(?:[?#]|$)/i.test(url);
   }
 
   /**
@@ -84,8 +100,9 @@
   function inferSeriesTitle(rawTitle) {
     if (!rawTitle || typeof rawTitle !== 'string') return 'Series Downloads';
     const cleaned = rawTitle
-      .replace(/\s*[-|–—:]\s*(Download|Watch|Free|Full|HD|Episodes?|Season\s*\d+).*$/i, '')
-      .replace(/\b(Download|Watch Online|Full Series|All Episodes)\b/gi, '')
+      .replace(/\s*[-|–—:]\s*(Download|Watch|Free|Full|HD|Episodes?|Season\s*\d+|TV\s*Series).*$/i, '')
+      .replace(/\b(Download|Watch Online|Full Series|All Episodes|Complete)\b/gi, '')
+      .replace(/\(\s*\)/g, '')
       .replace(/\(\d{4}\)/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -168,6 +185,7 @@
     pad2,
     sanitizePathSegment,
     extractExtension,
+    isIntermediateHosterUrl,
     parseEpisodeMeta,
     inferSeriesTitle,
     analyzeCandidateLink,

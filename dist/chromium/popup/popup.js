@@ -151,7 +151,9 @@
 
   function renderQueue(queueState) {
     const items = queueState?.items || [];
-    const activeCount = items.filter((i) => i.status === 'queued' || i.status === 'downloading').length;
+    const activeCount = items.filter(
+      (i) => i.status === 'queued' || i.status === 'resolving' || i.status === 'downloading'
+    ).length;
 
     if (activeCount > 0) {
       queueBadge.textContent = String(activeCount);
