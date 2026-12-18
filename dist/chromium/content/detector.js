@@ -1,0 +1,452 @@
+(function (global) {
+  'use strict';
+
+  const { api, parser } = global.EBD;
+  const HOST_ID = 'ebd-floating-host';
+
+  let detectedState = {
+    seriesTitle: 'Series Downloads',
+    episodes: [],
+    url: global.location.href
+  };
+  let dismissed = false;
+  let drawerOpen = false;
+  let shadowRoot = null;
+
+  function getContextText(el) {
+    const container = el.closest('tr, li, article, .episode, .episode-item, .download-row, .card') || el.parentElement;
+    if (!container) return '';
+    return (container.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  function detectPageTitle() {
+    const h1 = document.querySelector('h1');
+    const raw = (h1 && h1.textContent && h1.textContent.trim()) || document.title || 'Series Downloads';
+    return parser.inferSeriesTitle(raw);
+  }
+
+  function scanPageForEpisodes() {
+    const anchors = document.querySelectorAll('a[href]');
+    const seenUrls = new Set();
+    const results = [];
+
+    for (const a of anchors) {
+      const href = a.href;
+      if (!href || seenUrls.has(href)) continue;
+
+      const parsed = parser.analyzeCandidateLink({
+        url: href,
+        text: a.textContent,
+        downloadAttr: a.getAttribute('download') || '',
+        titleAttr: a.getAttribute('title') || '',
+        contextText: getContextText(a)
+      });
+
+      if (parsed) {
+        seenUrls.add(href);
+        results.push(parsed);
+      }
+    }
+
+    results.sort((a, b) => {
+      if (a.season !== b.season) return a.season - b.season;
+      if (a.episode !== b.episode) return a.episode - b.episode;
+      return b.score - a.score;
+    });
+
+    detectedState = {
+      seriesTitle: detectPageTitle(),
+      episodes: results,
+      url: global.location.href
+    };
+
+    return detectedState;
+  }
+
+  function countDistinctEpisodes(episodes) {
+    return new Set(episodes.map((ep) => ep.code)).size;
+  }
+
+  function ensureShadowHost() {
+    let host = document.getElementById(HOST_ID);
+    if (!host) {
+      host = document.createElement('div');
+      host.id = HOST_ID;
+      host.style.all = 'initial';
+      host.style.position = 'fixed';
+      host.style.zIndex = '2147483647';
+      host.style.bottom = '20px';
+      host.style.right = '20px';
+      document.documentElement.appendChild(host);
+      shadowRoot = host.attachShadow({ mode: 'open' });
+    }
+    return shadowRoot;
+  }
+
+  function removeFloatingUI() {
+    const host = document.getElementById(HOST_ID);
+    if (host) host.remove();
+    shadowRoot = null;
+  }
+
+  function renderUI() {
+    if (dismissed || countDistinctEpisodes(detectedState.episodes) < 2) {
+      removeFloatingUI();
+      return;
+    }
+
+    const root = ensureShadowHost();
+    const totalCount = detectedState.episodes.length;
+    const distinctCount = countDistinctEpisodes(detectedState.episodes);
+    const qualities = Array.from(new Set(detectedState.episodes.map((e) => e.quality)));
+
+    root.innerHTML = `
+      <style>
+        :host {
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          color: #111827;
+        }
+        .pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          background: #4f46e5;
+          color: #ffffff;
+          border: none;
+          border-radius: 9999px;
+          padding: 10px 16px;
+          font-size: 13px;
+          font-weight: 600;
+          box-shadow: 0 10px 25px rgba(79, 70, 229, 0.35);
+          cursor: pointer;
+          transition: transform 0.15s ease, background 0.15s ease;
+        }
+        .pill:hover {
+          background: #4338ca;
+          transform: translateY(-1px);
+        }
+        .pill-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .dismiss-btn {
+          width: 26px;
+          height: 26px;
+          border-radius: 50%;
+          border: none;
+          background: rgba(17, 24, 39, 0.75);
+          color: #fff;
+          cursor: pointer;
+          font-size: 14px;
+          line-height: 1;
+        }
+        .drawer {
+          width: 380px;
+          max-width: calc(100vw - 40px);
+          max-height: 75vh;
+          background: #ffffff;
+          border: 1px solid #e5e7eb;
+          border-radius: 14px;
+          box-shadow: 0 20px 45px rgba(0, 0, 0, 0.22);
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .header {
+          padding: 12px 16px;
+          background: #4f46e5;
+          color: #fff;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        }
+        .header h3 {
+          margin: 0;
+          font-size: 14px;
+          font-weight: 600;
+        }
+        .close-btn {
+          background: transparent;
+          border: none;
+          color: #fff;
+          font-size: 18px;
+          cursor: pointer;
+        }
+        .controls {
+          padding: 10px 14px;
+          border-bottom: 1px solid #e5e7eb;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          background: #f9fafb;
+        }
+        .row {
+          display: flex;
+          gap: 8px;
+          align-items: center;
+        }
+        label {
+          font-size: 12px;
+          color: #4b5563;
+          font-weight: 500;
+        }
+        input[type="text"], select {
+          flex: 1;
+          padding: 6px 8px;
+          border: 1px solid #d1d5db;
+          border-radius: 6px;
+          font-size: 12px;
+        }
+        .list {
+          flex: 1;
+          overflow-y: auto;
+          padding: 8px 14px;
+          max-height: 320px;
+        }
+        .ep-item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 6px 0;
+          border-bottom: 1px solid #f3f4f6;
+          font-size: 12px;
+        }
+        .ep-code {
+          font-weight: 700;
+          color: #4f46e5;
+          min-width: 56px;
+        }
+        .ep-name {
+          flex: 1;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .badge {
+          font-size: 10px;
+          padding: 2px 6px;
+          border-radius: 4px;
+          background: #eef2ff;
+          color: #4338ca;
+          font-weight: 600;
+        }
+        .footer {
+          padding: 10px 14px;
+          border-top: 1px solid #e5e7eb;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          background: #fff;
+        }
+        .btn-primary {
+          background: #4f46e5;
+          color: #fff;
+          border: none;
+          border-radius: 8px;
+          padding: 8px 14px;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .btn-primary:hover { background: #4338ca; }
+        .btn-link {
+          background: none;
+          border: none;
+          color: #4f46e5;
+          font-size: 12px;
+          cursor: pointer;
+          padding: 0;
+        }
+        .status {
+          font-size: 11px;
+          color: #059669;
+          padding: 0 14px 8px;
+          display: none;
+        }
+      </style>
+
+      ${drawerOpen ? `
+        <div class="drawer">
+          <div class="header">
+            <h3>Detected ${distinctCount} Episodes (${totalCount} links)</h3>
+            <button class="close-btn" id="ebd-close" title="Minimize">×</button>
+          </div>
+          <div class="controls">
+            <div class="row">
+              <label for="ebd-folder">Folder:</label>
+              <input type="text" id="ebd-folder" value="${escapeHtml(detectedState.seriesTitle)}" />
+            </div>
+            <div class="row">
+              <label for="ebd-quality">Quality:</label>
+              <select id="ebd-quality">
+                <option value="ALL">All Qualities</option>
+                ${qualities.map((q) => `<option value="${escapeHtml(q)}">${escapeHtml(q)}</option>`).join('')}
+              </select>
+              <button class="btn-link" id="ebd-toggle-all">Select None</button>
+            </div>
+          </div>
+          <div class="list" id="ebd-list">
+            ${detectedState.episodes.map((ep, idx) => `
+              <label class="ep-item" data-quality="${escapeHtml(ep.quality)}">
+                <input type="checkbox" class="ebd-check" data-index="${idx}" checked />
+                <span class="ep-code">${escapeHtml(ep.code)}</span>
+                <span class="ep-name" title="${escapeHtml(ep.filename)}">${escapeHtml(ep.label)}</span>
+                <span class="badge">${escapeHtml(ep.quality)}</span>
+              </label>
+            `).join('')}
+          </div>
+          <div class="status" id="ebd-status"></div>
+          <div class="footer">
+            <span style="font-size:11px;color:#6b7280;" id="ebd-selected-count">${totalCount} selected</span>
+            <button class="btn-primary" id="ebd-download-btn">Download Selected</button>
+          </div>
+        </div>
+      ` : `
+        <div class="pill-wrap">
+          <button class="pill" id="ebd-open-btn">
+            <span>⬇</span>
+            <span>Download All Episodes (${distinctCount})</span>
+          </button>
+          <button class="dismiss-btn" id="ebd-dismiss-btn" title="Dismiss">×</button>
+        </div>
+      `}
+    `;
+
+    bindEvents(root);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function bindEvents(root) {
+    if (!drawerOpen) {
+      root.getElementById('ebd-open-btn')?.addEventListener('click', () => {
+        drawerOpen = true;
+        renderUI();
+      });
+      root.getElementById('ebd-dismiss-btn')?.addEventListener('click', () => {
+        dismissed = true;
+        removeFloatingUI();
+      });
+      return;
+    }
+
+    root.getElementById('ebd-close')?.addEventListener('click', () => {
+      drawerOpen = false;
+      renderUI();
+    });
+
+    const qualitySelect = root.getElementById('ebd-quality');
+    const toggleAllBtn = root.getElementById('ebd-toggle-all');
+    const countEl = root.getElementById('ebd-selected-count');
+    const statusEl = root.getElementById('ebd-status');
+
+    function updateSelectedCount() {
+      const checked = root.querySelectorAll('.ebd-check:checked').length;
+      if (countEl) countEl.textContent = `${checked} selected`;
+    }
+
+    qualitySelect?.addEventListener('change', () => {
+      const val = qualitySelect.value;
+      const items = root.querySelectorAll('.ep-item');
+      for (const item of items) {
+        const match = val === 'ALL' || item.dataset.quality === val;
+        item.style.display = match ? 'flex' : 'none';
+        const cb = item.querySelector('.ebd-check');
+        if (cb) cb.checked = match;
+      }
+      updateSelectedCount();
+    });
+
+    let allSelected = true;
+    toggleAllBtn?.addEventListener('click', () => {
+      allSelected = !allSelected;
+      for (const cb of root.querySelectorAll('.ebd-check')) {
+        if (cb.closest('.ep-item').style.display !== 'none') {
+          cb.checked = allSelected;
+        }
+      }
+      toggleAllBtn.textContent = allSelected ? 'Select None' : 'Select All';
+      updateSelectedCount();
+    });
+
+    root.getElementById('ebd-list')?.addEventListener('change', updateSelectedCount);
+
+    root.getElementById('ebd-download-btn')?.addEventListener('click', async () => {
+      const folderInput = root.getElementById('ebd-folder');
+      const seriesTitle = (folderInput && folderInput.value.trim()) || detectedState.seriesTitle;
+      const selected = [];
+
+      for (const cb of root.querySelectorAll('.ebd-check:checked')) {
+        const idx = Number(cb.dataset.index);
+        if (detectedState.episodes[idx]) {
+          selected.push(detectedState.episodes[idx]);
+        }
+      }
+
+      if (selected.length === 0) return;
+
+      const btn = root.getElementById('ebd-download-btn');
+      btn.disabled = true;
+      btn.textContent = 'Queueing...';
+
+      try {
+        const response = await api.runtime.sendMessage({
+          type: 'START_BATCH_DOWNLOAD',
+          payload: {
+            seriesTitle,
+            episodes: selected
+          }
+        });
+        statusEl.style.display = 'block';
+        statusEl.textContent = `Queued ${response?.queued ?? selected.length} episodes into Downloads/${parser.sanitizePathSegment(seriesTitle)}/`;
+        btn.textContent = 'Queued!';
+      } catch (err) {
+        statusEl.style.display = 'block';
+        statusEl.style.color = '#dc2626';
+        statusEl.textContent = `Error: ${err.message || 'Could not queue downloads'}`;
+        btn.disabled = false;
+        btn.textContent = 'Download Selected';
+      }
+    });
+  }
+
+  // Listen for popup requests
+  api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === 'GET_DETECTED_EPISODES') {
+      scanPageForEpisodes();
+      renderUI();
+      sendResponse(detectedState);
+      return false;
+    }
+    return false;
+  });
+
+  // Initial scan + debounced MutationObserver for dynamic pages
+  let scanTimer = null;
+  function scheduleScan() {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => {
+      const prevCount = detectedState.episodes.length;
+      scanPageForEpisodes();
+      if (detectedState.episodes.length !== prevCount || !document.getElementById(HOST_ID)) {
+        if (!drawerOpen) renderUI();
+      }
+    }, 600);
+  }
+
+  scanPageForEpisodes();
+  renderUI();
+
+  const observer = new MutationObserver(scheduleScan);
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : self);

@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Episode Batch Downloader",
+  "version": "0.1.0",
+  "description": "Detects multi-episode download listings on a page and batch-downloads them into organized season folders.",
+  "permissions": [
+    "activeTab",
+    "downloads",
+    "storage"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Episode Batch Downloader",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "shared/browser-api.js",
+        "shared/episode-parser.js",
+        "content/detector.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background/worker.js"
+  }
+}

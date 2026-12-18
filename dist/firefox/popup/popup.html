@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Episode Batch Downloader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="title-row">
+      <h1>Episode Batch Downloader</h1>
+      <span id="queue-badge" class="badge hidden">0</span>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-tab="page">Page Episodes</button>
+      <button class="tab" data-tab="queue">Download Queue</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-page" class="panel active">
+      <div class="controls">
+        <div class="field">
+          <label for="series-folder">Folder</label>
+          <input type="text" id="series-folder" placeholder="Series Name" />
+        </div>
+        <div class="field-row">
+          <select id="quality-filter">
+            <option value="ALL">All Qualities</option>
+          </select>
+          <button id="toggle-select" class="link-btn">Select None</button>
+          <button id="rescan-btn" class="link-btn">Rescan</button>
+        </div>
+      </div>
+
+      <div id="page-empty" class="empty hidden">
+        No multi-episode download links detected on this tab.
+      </div>
+      <div id="episode-list" class="list"></div>
+
+      <footer class="footer">
+        <span id="selected-summary">0 episodes selected</span>
+        <button id="download-btn" class="primary-btn" disabled>Download Selected</button>
+      </footer>
+    </section>
+
+    <section id="tab-queue" class="panel">
+      <div class="controls">
+        <div class="field-row">
+          <label for="concurrency-select">Simultaneous:</label>
+          <select id="concurrency-select">
+            <option value="1">1</option>
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+          <button id="pause-resume-btn" class="secondary-btn">Pause</button>
+          <button id="retry-btn" class="secondary-btn">Retry Failed</button>
+        </div>
+        <div class="field-row">
+          <button id="clear-btn" class="link-btn">Clear Completed</button>
+          <button id="cancel-all-btn" class="link-btn danger">Cancel All</button>
+        </div>
+      </div>
+
+      <div id="queue-empty" class="empty">
+        Download queue is empty.
+      </div>
+      <div id="queue-list" class="list"></div>
+    </section>
+  </main>
+
+  <script src="../shared/browser-api.js"></script>
+  <script src="../shared/episode-parser.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

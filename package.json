@@ -1,0 +1,10 @@
+{
+  "name": "episode-batch-downloader",
+  "version": "0.1.0",
+  "description": "Cross-browser extension (Firefox, Chromium, Vivaldi) to detect and batch-download series episodes into organized folders.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
