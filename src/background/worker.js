@@ -242,6 +242,22 @@ if (typeof importScripts === 'function' && !globalThis.EBD?.parser) {
       }
 
       case 'GET_QUEUE_STATE': {
+        for (const item of state.items) {
+          if (item.status === 'downloading' && item.downloadId !== null) {
+            try {
+              const [dl] = await api.downloads.search({ id: item.downloadId });
+              if (dl) {
+                item.bytesReceived = dl.bytesReceived || 0;
+                item.totalBytes = dl.totalBytes || 0;
+                if (dl.state === 'complete') {
+                  item.status = 'completed';
+                }
+              }
+            } catch {
+              // ignore transient search errors
+            }
+          }
+        }
         return { state };
       }
 

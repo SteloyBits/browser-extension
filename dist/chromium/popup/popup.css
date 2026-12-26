@@ -220,6 +220,39 @@ select {
   font-size: 12px;
 }
 
+.queue-summary {
+  padding: 6px 14px;
+  font-size: 11px;
+  color: #4b5563;
+  background: #f3f4f6;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.queue-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.queue-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.progress-track {
+  height: 4px;
+  background: #e5e7eb;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: #4f46e5;
+  transition: width 0.25s ease;
+}
+
 .hidden {
   display: none !important;
 }

@@ -26,6 +26,9 @@
           <input type="text" id="series-folder" placeholder="Series Name" />
         </div>
         <div class="field-row">
+          <select id="season-filter">
+            <option value="ALL">All Seasons</option>
+          </select>
           <select id="quality-filter">
             <option value="ALL">All Qualities</option>
           </select>
@@ -65,6 +68,7 @@
         </div>
       </div>
 
+      <div id="queue-summary" class="queue-summary hidden"></div>
       <div id="queue-empty" class="empty">
         Download queue is empty.
       </div>

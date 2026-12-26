@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
 
-  const { api } = global.EBD;
+  const { api, parser } = global.EBD;
 
   const tabs = document.querySelectorAll('.tab');
   const panels = {
@@ -10,6 +10,7 @@
   };
 
   const seriesFolderInput = document.getElementById('series-folder');
+  const seasonFilter = document.getElementById('season-filter');
   const qualityFilter = document.getElementById('quality-filter');
   const toggleSelectBtn = document.getElementById('toggle-select');
   const rescanBtn = document.getElementById('rescan-btn');
@@ -25,6 +26,7 @@
   const clearBtn = document.getElementById('clear-btn');
   const cancelAllBtn = document.getElementById('cancel-all-btn');
   const queueEmptyEl = document.getElementById('queue-empty');
+  const queueSummaryEl = document.getElementById('queue-summary');
   const queueListEl = document.getElementById('queue-list');
 
   let pageEpisodes = [];
@@ -59,6 +61,10 @@
     pageEpisodes = Array.isArray(data?.episodes) ? data.episodes : [];
     seriesFolderInput.value = data?.seriesTitle || 'Series Downloads';
 
+    const seasons = Array.from(new Set(pageEpisodes.map((e) => e.season))).sort((a, b) => a - b);
+    seasonFilter.innerHTML = `<option value="ALL">All Seasons</option>` +
+      seasons.map((s) => `<option value="${s}">Season ${parser.pad2(s)}</option>`).join('');
+
     const qualities = Array.from(new Set(pageEpisodes.map((e) => e.quality)));
     qualityFilter.innerHTML = `<option value="ALL">All Qualities</option>` +
       qualities.map((q) => `<option value="${escapeHtml(q)}">${escapeHtml(q)}</option>`).join('');
@@ -72,7 +78,7 @@
 
     pageEmptyEl.classList.add('hidden');
     episodeListEl.innerHTML = pageEpisodes.map((ep, idx) => `
-      <label class="item" data-quality="${escapeHtml(ep.quality)}">
+      <label class="item" data-season="${ep.season}" data-quality="${escapeHtml(ep.quality)}">
         <input type="checkbox" class="ep-check" data-index="${idx}" checked />
         <span class="ep-code">${escapeHtml(ep.code)}</span>
         <span class="ep-label" title="${escapeHtml(ep.filename)}">${escapeHtml(ep.label)}</span>
@@ -99,16 +105,22 @@
     }
   }
 
-  qualityFilter.addEventListener('change', () => {
-    const val = qualityFilter.value;
+  function applyPageFilters() {
+    const seasonVal = seasonFilter.value;
+    const qualityVal = qualityFilter.value;
     for (const item of episodeListEl.querySelectorAll('.item')) {
-      const match = val === 'ALL' || item.dataset.quality === val;
+      const matchSeason = seasonVal === 'ALL' || item.dataset.season === seasonVal;
+      const matchQuality = qualityVal === 'ALL' || item.dataset.quality === qualityVal;
+      const match = matchSeason && matchQuality;
       item.classList.toggle('hidden', !match);
       const cb = item.querySelector('.ep-check');
       if (cb) cb.checked = match;
     }
     updateSelectedSummary();
-  });
+  }
+
+  seasonFilter.addEventListener('change', applyPageFilters);
+  qualityFilter.addEventListener('change', applyPageFilters);
 
   toggleSelectBtn.addEventListener('click', () => {
     allSelected = !allSelected;
@@ -166,19 +178,36 @@
     pauseResumeBtn.textContent = queueState?.paused ? 'Resume' : 'Pause';
 
     if (items.length === 0) {
+      queueSummaryEl.classList.add('hidden');
       queueEmptyEl.classList.remove('hidden');
       queueListEl.innerHTML = '';
       return;
     }
 
+    const doneCount = items.filter((i) => i.status === 'completed').length;
+    const failedCount = items.filter((i) => i.status === 'failed').length;
+    queueSummaryEl.textContent = `${doneCount}/${items.length} completed • ${activeCount} active • ${failedCount} failed`;
+    queueSummaryEl.classList.remove('hidden');
+
     queueEmptyEl.classList.add('hidden');
-    queueListEl.innerHTML = items.map((item) => `
-      <div class="item">
-        <span class="ep-code">${escapeHtml(item.code)}</span>
-        <span class="ep-label" title="${escapeHtml(item.relativePath)}">${escapeHtml(item.relativePath)}</span>
-        <span class="status-pill status-${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
-      </div>
-    `).join('');
+    queueListEl.innerHTML = items.map((item) => {
+      const pct = item.totalBytes > 0
+        ? Math.min(100, Math.round(((item.bytesReceived || 0) / item.totalBytes) * 100))
+        : (item.status === 'completed' ? 100 : 0);
+      const showBar = item.status === 'downloading' && item.totalBytes > 0;
+      const statusLabel = showBar ? `${pct}%` : item.status;
+
+      return `
+        <div class="item queue-item">
+          <div class="queue-item-top">
+            <span class="ep-code">${escapeHtml(item.code)}</span>
+            <span class="ep-label" title="${escapeHtml(item.relativePath)}">${escapeHtml(item.relativePath)}</span>
+            <span class="status-pill status-${escapeHtml(item.status)}">${escapeHtml(statusLabel)}</span>
+          </div>
+          ${showBar ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}
+        </div>
+      `;
+    }).join('');
   }
 
   async function refreshQueue() {

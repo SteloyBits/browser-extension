@@ -99,6 +99,7 @@
     const totalCount = detectedState.episodes.length;
     const distinctCount = countDistinctEpisodes(detectedState.episodes);
     const qualities = Array.from(new Set(detectedState.episodes.map((e) => e.quality)));
+    const seasons = Array.from(new Set(detectedState.episodes.map((e) => e.season))).sort((a, b) => a - b);
 
     root.innerHTML = `
       <style>
@@ -279,8 +280,11 @@
               <input type="text" id="ebd-folder" value="${escapeHtml(detectedState.seriesTitle)}" />
             </div>
             <div class="row">
-              <label for="ebd-quality">Quality:</label>
-              <select id="ebd-quality">
+              <select id="ebd-season" title="Filter by season">
+                <option value="ALL">All Seasons</option>
+                ${seasons.map((s) => `<option value="${s}">Season ${parser.pad2(s)}</option>`).join('')}
+              </select>
+              <select id="ebd-quality" title="Filter by quality">
                 <option value="ALL">All Qualities</option>
                 ${qualities.map((q) => `<option value="${escapeHtml(q)}">${escapeHtml(q)}</option>`).join('')}
               </select>
@@ -289,7 +293,7 @@
           </div>
           <div class="list" id="ebd-list">
             ${detectedState.episodes.map((ep, idx) => `
-              <label class="ep-item" data-quality="${escapeHtml(ep.quality)}">
+              <label class="ep-item" data-season="${ep.season}" data-quality="${escapeHtml(ep.quality)}">
                 <input type="checkbox" class="ebd-check" data-index="${idx}" checked />
                 <span class="ep-code">${escapeHtml(ep.code)}</span>
                 <span class="ep-name" title="${escapeHtml(ep.filename)}">${escapeHtml(ep.label)}</span>
@@ -343,6 +347,7 @@
       renderUI();
     });
 
+    const seasonSelect = root.getElementById('ebd-season');
     const qualitySelect = root.getElementById('ebd-quality');
     const toggleAllBtn = root.getElementById('ebd-toggle-all');
     const countEl = root.getElementById('ebd-selected-count');
@@ -353,17 +358,23 @@
       if (countEl) countEl.textContent = `${checked} selected`;
     }
 
-    qualitySelect?.addEventListener('change', () => {
-      const val = qualitySelect.value;
+    function applyFilters() {
+      const seasonVal = seasonSelect ? seasonSelect.value : 'ALL';
+      const qualityVal = qualitySelect ? qualitySelect.value : 'ALL';
       const items = root.querySelectorAll('.ep-item');
       for (const item of items) {
-        const match = val === 'ALL' || item.dataset.quality === val;
+        const matchSeason = seasonVal === 'ALL' || item.dataset.season === seasonVal;
+        const matchQuality = qualityVal === 'ALL' || item.dataset.quality === qualityVal;
+        const match = matchSeason && matchQuality;
         item.style.display = match ? 'flex' : 'none';
         const cb = item.querySelector('.ebd-check');
         if (cb) cb.checked = match;
       }
       updateSelectedCount();
-    });
+    }
+
+    seasonSelect?.addEventListener('change', applyFilters);
+    qualitySelect?.addEventListener('change', applyFilters);
 
     let allSelected = true;
     toggleAllBtn?.addEventListener('click', () => {

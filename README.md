@@ -2,10 +2,11 @@
 
 Cross-browser Manifest V3 extension for **Mozilla Firefox**, **Chromium / Chrome**, and **Vivaldi** that detects multi-episode download listings on a page and batch-downloads selected episodes directly into organized `<Series Name>/Season XX/` folders.
 
-## Build
+## Build & Package
 
 ```bash
-npm run build
+npm run build     # Outputs dist/chromium/ and dist/firefox/
+npm run package   # Also creates release zips in dist/packages/
 ```
 
 This generates:
