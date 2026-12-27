@@ -30,10 +30,17 @@
             <option value="ALL">All Seasons</option>
           </select>
           <select id="quality-filter">
-            <option value="ALL">All Qualities</option>
+            <option value="ALL">Best Quality</option>
           </select>
           <button id="toggle-select" class="link-btn">Select None</button>
           <button id="rescan-btn" class="link-btn">Rescan</button>
+        </div>
+        <div class="dedupe-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="dedupe-toggle" checked />
+            <span>Best link per episode</span>
+          </label>
+          <span id="dedupe-note" class="dedupe-note hidden"></span>
         </div>
       </div>
 

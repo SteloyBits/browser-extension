@@ -100,3 +100,88 @@ test('analyzeCandidateLink and isIntermediateHosterUrl handle downloadwella and 
   assert.equal(parser.isIntermediateHosterUrl(hosterUrl), true);
   assert.equal(parser.isIntermediateHosterUrl('https://cdn.example.com/S03E01.mkv'), false);
 });
+
+test('getQualityRank and getUniqueQualities order qualities highest-first', () => {
+  assert.ok(parser.getQualityRank('4K') > parser.getQualityRank('1080P'));
+  assert.equal(parser.getQualityRank('4K'), parser.getQualityRank('2160P'));
+  assert.ok(parser.getQualityRank('1080P') > parser.getQualityRank('720P'));
+  assert.ok(parser.getQualityRank('720P') > parser.getQualityRank('480P'));
+  assert.ok(parser.getQualityRank('480P') > parser.getQualityRank('Standard'));
+
+  const sorted = parser.getUniqueQualities([
+    { quality: 'Standard' },
+    { quality: '720P' },
+    { quality: '1080P' },
+    { quality: '720P' },
+    { quality: '480P' },
+    { quality: '2160P' }
+  ]);
+  assert.deepEqual([...sorted], ['2160P', '1080P', '720P', '480P', 'Standard']);
+});
+
+test('selectBestEpisodes picks highest quality, prefers direct links over hosters, and handles empty input', () => {
+  const empty = parser.selectBestEpisodes([]);
+  assert.deepEqual(
+    { selected: [...empty.selected], duplicateCount: empty.duplicateCount, fallbackUrls: [...empty.fallbackUrls] },
+    { selected: [], duplicateCount: 0, fallbackUrls: [] }
+  );
+
+  const candidates = [
+    {
+      code: 'S01E01', season: 1, episode: 1, quality: '720P', score: 10,
+      url: 'https://cdn.example.com/S01E01.720p.mp4'
+    },
+    {
+      code: 'S01E01', season: 1, episode: 1, quality: '1080P', score: 12,
+      url: 'https://downloadwella.com/abc/S01E01.1080p.mkv.html'
+    },
+    {
+      code: 'S01E01', season: 1, episode: 1, quality: '1080P', score: 8,
+      url: 'https://cdn.example.com/S01E01.1080p.mp4'
+    },
+    {
+      code: 'S01E02', season: 1, episode: 2, quality: '720P', score: 10,
+      url: 'https://cdn.example.com/S01E02.720p.mp4'
+    }
+  ];
+
+  const best = parser.selectBestEpisodes(candidates, 'ALL');
+  assert.equal(best.selected.length, 2);
+  assert.equal(best.duplicateCount, 2);
+  assert.deepEqual([...best.fallbackUrls], []);
+  assert.equal(best.selected[0].url, 'https://cdn.example.com/S01E01.1080p.mp4');
+  assert.equal(best.selected[1].url, 'https://cdn.example.com/S01E02.720p.mp4');
+});
+
+test('selectBestEpisodes honors preferredQuality and tracks fallbacks', () => {
+  const candidates = [
+    {
+      code: 'S01E01', season: 1, episode: 1, quality: '1080P', score: 10,
+      url: 'https://cdn.example.com/S01E01.1080p.mp4'
+    },
+    {
+      code: 'S01E01', season: 1, episode: 1, quality: '720P', score: 10,
+      url: 'https://cdn.example.com/S01E01.720p.mp4'
+    },
+    {
+      code: 'S01E02', season: 1, episode: 2, quality: '1080P', score: 10,
+      url: 'https://cdn.example.com/S01E02.1080p.mp4'
+    },
+    {
+      code: 'S01E02', season: 1, episode: 2, quality: '480P', score: 10,
+      url: 'https://cdn.example.com/S01E02.480p.mp4'
+    },
+    {
+      code: 'S02E01', season: 2, episode: 1, quality: '720P', score: 10,
+      url: 'https://cdn.example.com/S02E01.720p.mp4'
+    }
+  ];
+
+  const res = parser.selectBestEpisodes(candidates, '720P');
+  assert.equal(res.selected.length, 3);
+  assert.equal(res.duplicateCount, 2);
+  assert.equal(res.selected[0].url, 'https://cdn.example.com/S01E01.720p.mp4');
+  assert.equal(res.selected[1].url, 'https://cdn.example.com/S01E02.1080p.mp4');
+  assert.equal(res.selected[2].url, 'https://cdn.example.com/S02E01.720p.mp4');
+  assert.deepEqual([...res.fallbackUrls], ['https://cdn.example.com/S01E02.1080p.mp4']);
+});

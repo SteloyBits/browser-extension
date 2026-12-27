@@ -2,6 +2,7 @@
   'use strict';
 
   const { api, parser } = global.EBD;
+  const PREFS_KEY = 'ebdPreferences';
 
   const tabs = document.querySelectorAll('.tab');
   const panels = {
@@ -12,6 +13,8 @@
   const seriesFolderInput = document.getElementById('series-folder');
   const seasonFilter = document.getElementById('season-filter');
   const qualityFilter = document.getElementById('quality-filter');
+  const dedupeToggle = document.getElementById('dedupe-toggle');
+  const dedupeNoteEl = document.getElementById('dedupe-note');
   const toggleSelectBtn = document.getElementById('toggle-select');
   const rescanBtn = document.getElementById('rescan-btn');
   const episodeListEl = document.getElementById('episode-list');
@@ -31,6 +34,34 @@
 
   let pageEpisodes = [];
   let allSelected = true;
+  let prefs = {
+    dedupeEnabled: true,
+    preferredQuality: 'ALL'
+  };
+
+  async function loadPreferences() {
+    try {
+      const saved = await api.storage.local.get(PREFS_KEY);
+      const raw = saved && saved[PREFS_KEY];
+      if (raw && typeof raw === 'object') {
+        prefs = {
+          dedupeEnabled: raw.dedupeEnabled !== false,
+          preferredQuality: typeof raw.preferredQuality === 'string' ? raw.preferredQuality : 'ALL'
+        };
+      }
+    } catch {
+      // keep defaults
+    }
+    dedupeToggle.checked = prefs.dedupeEnabled;
+  }
+
+  async function savePreferences() {
+    try {
+      await api.storage.local.set({ [PREFS_KEY]: prefs });
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function switchTab(target) {
     tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === target));
@@ -52,9 +83,27 @@
   }
 
   function updateSelectedSummary() {
-    const checked = episodeListEl.querySelectorAll('.ep-check:checked').length;
+    const checkedBoxes = Array.from(episodeListEl.querySelectorAll('.ep-check:checked'));
+    const checked = checkedBoxes.length;
+    if (!dedupeToggle.checked && checked > 0) {
+      const uniqueCodes = new Set(
+        checkedBoxes.map((cb) => pageEpisodes[Number(cb.dataset.index)]?.code).filter(Boolean)
+      ).size;
+      if (checked > uniqueCodes) {
+        selectedSummaryEl.textContent = `${checked} links (${uniqueCodes} ep${uniqueCodes === 1 ? '' : 's'}) selected`;
+        downloadBtn.disabled = false;
+        return;
+      }
+    }
     selectedSummaryEl.textContent = `${checked} episode${checked === 1 ? '' : 's'} selected`;
     downloadBtn.disabled = checked === 0;
+  }
+
+  function updateQualityDefaultLabel() {
+    const defaultOpt = qualityFilter.querySelector('option[value="ALL"]');
+    if (defaultOpt) {
+      defaultOpt.textContent = dedupeToggle.checked ? 'Best Quality' : 'All Qualities';
+    }
   }
 
   function renderPageEpisodes(data) {
@@ -65,12 +114,21 @@
     seasonFilter.innerHTML = `<option value="ALL">All Seasons</option>` +
       seasons.map((s) => `<option value="${s}">Season ${parser.pad2(s)}</option>`).join('');
 
-    const qualities = Array.from(new Set(pageEpisodes.map((e) => e.quality)));
-    qualityFilter.innerHTML = `<option value="ALL">All Qualities</option>` +
+    const qualities = parser.getUniqueQualities(pageEpisodes);
+    const defaultLabel = prefs.dedupeEnabled ? 'Best Quality' : 'All Qualities';
+    qualityFilter.innerHTML = `<option value="ALL">${defaultLabel}</option>` +
       qualities.map((q) => `<option value="${escapeHtml(q)}">${escapeHtml(q)}</option>`).join('');
+
+    dedupeToggle.checked = prefs.dedupeEnabled;
+    if (prefs.preferredQuality !== 'ALL' && qualities.includes(prefs.preferredQuality)) {
+      qualityFilter.value = prefs.preferredQuality;
+    } else {
+      qualityFilter.value = 'ALL';
+    }
 
     if (pageEpisodes.length === 0) {
       pageEmptyEl.classList.remove('hidden');
+      dedupeNoteEl.classList.add('hidden');
       episodeListEl.innerHTML = '';
       updateSelectedSummary();
       return;
@@ -86,9 +144,7 @@
       </label>
     `).join('');
 
-    allSelected = true;
-    toggleSelectBtn.textContent = 'Select None';
-    updateSelectedSummary();
+    applyPageFilters();
   }
 
   async function scanActiveTab() {
@@ -108,19 +164,86 @@
   function applyPageFilters() {
     const seasonVal = seasonFilter.value;
     const qualityVal = qualityFilter.value;
-    for (const item of episodeListEl.querySelectorAll('.item')) {
-      const matchSeason = seasonVal === 'ALL' || item.dataset.season === seasonVal;
-      const matchQuality = qualityVal === 'ALL' || item.dataset.quality === qualityVal;
-      const match = matchSeason && matchQuality;
-      item.classList.toggle('hidden', !match);
-      const cb = item.querySelector('.ep-check');
-      if (cb) cb.checked = match;
+    const dedupeOn = dedupeToggle.checked;
+
+    updateQualityDefaultLabel();
+
+    const items = Array.from(episodeListEl.querySelectorAll('.item'));
+    if (dedupeOn) {
+      const seasonMatches = pageEpisodes.filter(
+        (ep) => seasonVal === 'ALL' || String(ep.season) === seasonVal
+      );
+      const { selected, duplicateCount, fallbackUrls } = parser.selectBestEpisodes(
+        seasonMatches,
+        qualityVal
+      );
+      const selectedSet = new Set(selected);
+      const fallbackSet = new Set(fallbackUrls);
+
+      for (const item of items) {
+        const cb = item.querySelector('.ep-check');
+        const ep = pageEpisodes[Number(cb?.dataset.index)];
+        const match = Boolean(ep) && selectedSet.has(ep);
+        item.classList.toggle('hidden', !match);
+        if (cb) cb.checked = match;
+
+        const tag = item.querySelector('.tag');
+        if (tag && ep) {
+          const isFallback = match && fallbackSet.has(ep.url);
+          tag.classList.toggle('tag-fallback', isFallback);
+          tag.title = isFallback
+            ? `Preferred ${qualityVal} unavailable; using ${ep.quality}`
+            : '';
+        }
+      }
+
+      const noteParts = [];
+      if (duplicateCount > 0) {
+        noteParts.push(`${duplicateCount} dup${duplicateCount === 1 ? '' : 's'} hidden`);
+      }
+      if (fallbackUrls.length > 0) {
+        noteParts.push(`${fallbackUrls.length} fallback${fallbackUrls.length === 1 ? '' : 's'}`);
+      }
+      if (noteParts.length > 0) {
+        dedupeNoteEl.textContent = noteParts.join(' • ');
+        dedupeNoteEl.classList.remove('hidden');
+      } else {
+        dedupeNoteEl.classList.add('hidden');
+      }
+    } else {
+      for (const item of items) {
+        const matchSeason = seasonVal === 'ALL' || item.dataset.season === seasonVal;
+        const matchQuality = qualityVal === 'ALL' || item.dataset.quality === qualityVal;
+        const match = matchSeason && matchQuality;
+        item.classList.toggle('hidden', !match);
+        const cb = item.querySelector('.ep-check');
+        if (cb) cb.checked = match;
+
+        const tag = item.querySelector('.tag');
+        if (tag) {
+          tag.classList.remove('tag-fallback');
+          tag.title = '';
+        }
+      }
+      dedupeNoteEl.classList.add('hidden');
     }
+
+    allSelected = true;
+    toggleSelectBtn.textContent = 'Select None';
     updateSelectedSummary();
   }
 
   seasonFilter.addEventListener('change', applyPageFilters);
-  qualityFilter.addEventListener('change', applyPageFilters);
+  qualityFilter.addEventListener('change', () => {
+    prefs.preferredQuality = qualityFilter.value;
+    savePreferences();
+    applyPageFilters();
+  });
+  dedupeToggle.addEventListener('change', () => {
+    prefs.dedupeEnabled = dedupeToggle.checked;
+    savePreferences();
+    applyPageFilters();
+  });
 
   toggleSelectBtn.addEventListener('click', () => {
     allSelected = !allSelected;
@@ -250,7 +373,7 @@
     if (res?.state) renderQueue(res.state);
   });
 
-  scanActiveTab();
+  loadPreferences().then(scanActiveTab);
   refreshQueue();
   setInterval(refreshQueue, 1500);
 })(typeof globalThis !== 'undefined' ? globalThis : self);

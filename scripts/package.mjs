@@ -19,7 +19,7 @@ function zipDirectory(sourceDir, outZipPath) {
       [
         '-NoProfile',
         '-Command',
-        `Compress-Archive -Path '${path.join(sourceDir, '*')}' -DestinationPath '${outZipPath}' -Force`
+        `$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; Compress-Archive -Path '${path.join(sourceDir, '*')}' -DestinationPath '${outZipPath}' -Force`
       ],
       { stdio: 'inherit' }
     );
@@ -28,6 +28,10 @@ function zipDirectory(sourceDir, outZipPath) {
       cwd: sourceDir,
       stdio: 'inherit'
     });
+  }
+
+  if (!fs.existsSync(outZipPath) || fs.statSync(outZipPath).size === 0) {
+    throw new Error(`Failed to create package archive: ${outZipPath}`);
   }
 }
 

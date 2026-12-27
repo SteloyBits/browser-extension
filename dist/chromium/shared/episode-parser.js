@@ -16,6 +16,20 @@
   const SEASON_ONLY_RE = /\bSeason[\s._-]*(\d{1,2})\b/i;
   const QUALITY_RE = /\b(2160p|4K|1080p|720p|480p|360p|WEB-DL|WEBRip|BluRay|HDRip)\b/i;
 
+  const QUALITY_RANK = {
+    '2160P': 700,
+    '4K': 700,
+    '1080P': 600,
+    '720P': 500,
+    '480P': 400,
+    '360P': 300,
+    'BLURAY': 260,
+    'WEB-DL': 240,
+    'WEBRIP': 220,
+    'HDRIP': 200,
+    'STANDARD': 100
+  };
+
   const NON_DOWNLOAD_PATH_RE = /\/(login|signin|register|signup|account|profile|search|tag|category|genre|about|contact|privacy|terms)\b/i;
 
   function pad2(n) {
@@ -181,6 +195,91 @@
     return `${safeSeries}/${seasonFolder}/${safeFilename}`;
   }
 
+  /**
+   * Return numeric rank for a quality label (higher is better).
+   */
+  function getQualityRank(quality) {
+    if (!quality || typeof quality !== 'string') return QUALITY_RANK.STANDARD;
+    const key = quality.trim().toUpperCase();
+    return QUALITY_RANK[key] ?? QUALITY_RANK.STANDARD;
+  }
+
+  /**
+   * Return unique quality labels sorted from highest rank to lowest.
+   */
+  function getUniqueQualities(episodes) {
+    const unique = Array.from(new Set((episodes || []).map((e) => e.quality || 'Standard')));
+    return unique.sort((a, b) => {
+      const rankDiff = getQualityRank(b) - getQualityRank(a);
+      if (rankDiff !== 0) return rankDiff;
+      return a.localeCompare(b);
+    });
+  }
+
+  /**
+   * Deduplicate episode candidates to a single best link per episode code.
+   * Priority:
+   *  1. Exact match to preferredQuality (when specified and not ALL/BEST/AUTO)
+   *  2. Higher quality rank
+   *  3. Direct download URL over intermediate hoster page
+   *  4. Higher parser confidence score
+   */
+  function selectBestEpisodes(episodes, preferredQuality = 'ALL') {
+    if (!Array.isArray(episodes) || episodes.length === 0) {
+      return { selected: [], duplicateCount: 0, fallbackUrls: [] };
+    }
+
+    const pref = typeof preferredQuality === 'string' ? preferredQuality.trim().toUpperCase() : '';
+    const hasSpecificPref = Boolean(pref) && pref !== 'ALL' && pref !== 'BEST' && pref !== 'AUTO';
+
+    const groups = new Map();
+    for (const ep of episodes) {
+      const key = ep.code || ep.url;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(ep);
+    }
+
+    const selected = [];
+    const fallbackUrls = [];
+
+    for (const group of groups.values()) {
+      const ranked = [...group].sort((a, b) => {
+        if (hasSpecificPref) {
+          const aMatch = (a.quality || 'Standard').trim().toUpperCase() === pref ? 1 : 0;
+          const bMatch = (b.quality || 'Standard').trim().toUpperCase() === pref ? 1 : 0;
+          if (aMatch !== bMatch) return bMatch - aMatch;
+        }
+
+        const rankDiff = getQualityRank(b.quality) - getQualityRank(a.quality);
+        if (rankDiff !== 0) return rankDiff;
+
+        const aDirect = isIntermediateHosterUrl(a.url) ? 0 : 1;
+        const bDirect = isIntermediateHosterUrl(b.url) ? 0 : 1;
+        if (aDirect !== bDirect) return bDirect - aDirect;
+
+        return (b.score || 0) - (a.score || 0);
+      });
+
+      const winner = ranked[0];
+      selected.push(winner);
+
+      if (hasSpecificPref && (winner.quality || 'Standard').trim().toUpperCase() !== pref) {
+        fallbackUrls.push(winner.url);
+      }
+    }
+
+    selected.sort((a, b) => {
+      if ((a.season ?? 0) !== (b.season ?? 0)) return (a.season ?? 0) - (b.season ?? 0);
+      return (a.episode ?? 0) - (b.episode ?? 0);
+    });
+
+    return {
+      selected,
+      duplicateCount: episodes.length - selected.length,
+      fallbackUrls
+    };
+  }
+
   root.parser = {
     pad2,
     sanitizePathSegment,
@@ -189,6 +288,9 @@
     parseEpisodeMeta,
     inferSeriesTitle,
     analyzeCandidateLink,
-    buildDownloadPath
+    buildDownloadPath,
+    getQualityRank,
+    getUniqueQualities,
+    selectBestEpisodes
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

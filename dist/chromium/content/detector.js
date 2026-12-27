@@ -3,15 +3,43 @@
 
   const { api, parser } = global.EBD;
   const HOST_ID = 'ebd-floating-host';
+  const PREFS_KEY = 'ebdPreferences';
 
   let detectedState = {
     seriesTitle: 'Series Downloads',
     episodes: [],
     url: global.location.href
   };
+  let prefs = {
+    dedupeEnabled: true,
+    preferredQuality: 'ALL'
+  };
   let dismissed = false;
   let drawerOpen = false;
   let shadowRoot = null;
+
+  async function loadPreferences() {
+    try {
+      const saved = await api.storage.local.get(PREFS_KEY);
+      const raw = saved && saved[PREFS_KEY];
+      if (raw && typeof raw === 'object') {
+        prefs = {
+          dedupeEnabled: raw.dedupeEnabled !== false,
+          preferredQuality: typeof raw.preferredQuality === 'string' ? raw.preferredQuality : 'ALL'
+        };
+      }
+    } catch {
+      // keep defaults
+    }
+  }
+
+  async function savePreferences() {
+    try {
+      await api.storage.local.set({ [PREFS_KEY]: prefs });
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function getContextText(el) {
     const container = el.closest('tr, li, article, .episode, .episode-item, .download-row, .card') || el.parentElement;
@@ -98,8 +126,12 @@
     const root = ensureShadowHost();
     const totalCount = detectedState.episodes.length;
     const distinctCount = countDistinctEpisodes(detectedState.episodes);
-    const qualities = Array.from(new Set(detectedState.episodes.map((e) => e.quality)));
+    const qualities = parser.getUniqueQualities(detectedState.episodes);
     const seasons = Array.from(new Set(detectedState.episodes.map((e) => e.season))).sort((a, b) => a - b);
+    const selectedQuality = prefs.preferredQuality !== 'ALL' && qualities.includes(prefs.preferredQuality)
+      ? prefs.preferredQuality
+      : 'ALL';
+    const defaultQualityLabel = prefs.dedupeEnabled ? 'Best Quality' : 'All Qualities';
 
     root.innerHTML = `
       <style>
@@ -232,6 +264,31 @@
           color: #4338ca;
           font-weight: 600;
         }
+        .badge.fallback {
+          background: #fef3c7;
+          color: #92400e;
+        }
+        .dedupe-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .checkbox-label {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 12px;
+          color: #374151;
+          font-weight: 500;
+          cursor: pointer;
+          user-select: none;
+        }
+        .dedupe-note {
+          font-size: 11px;
+          color: #6b7280;
+          white-space: nowrap;
+        }
         .footer {
           padding: 10px 14px;
           border-top: 1px solid #e5e7eb;
@@ -284,11 +341,18 @@
                 <option value="ALL">All Seasons</option>
                 ${seasons.map((s) => `<option value="${s}">Season ${parser.pad2(s)}</option>`).join('')}
               </select>
-              <select id="ebd-quality" title="Filter by quality">
-                <option value="ALL">All Qualities</option>
-                ${qualities.map((q) => `<option value="${escapeHtml(q)}">${escapeHtml(q)}</option>`).join('')}
+              <select id="ebd-quality" title="Filter or prefer quality">
+                <option value="ALL">${defaultQualityLabel}</option>
+                ${qualities.map((q) => `<option value="${escapeHtml(q)}"${q === selectedQuality ? ' selected' : ''}>${escapeHtml(q)}</option>`).join('')}
               </select>
               <button class="btn-link" id="ebd-toggle-all">Select None</button>
+            </div>
+            <div class="dedupe-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="ebd-dedupe"${prefs.dedupeEnabled ? ' checked' : ''} />
+                <span>Best link per episode</span>
+              </label>
+              <span class="dedupe-note" id="ebd-dedupe-note"></span>
             </div>
           </div>
           <div class="list" id="ebd-list">
@@ -349,34 +413,115 @@
 
     const seasonSelect = root.getElementById('ebd-season');
     const qualitySelect = root.getElementById('ebd-quality');
+    const dedupeCheckbox = root.getElementById('ebd-dedupe');
+    const dedupeNote = root.getElementById('ebd-dedupe-note');
     const toggleAllBtn = root.getElementById('ebd-toggle-all');
     const countEl = root.getElementById('ebd-selected-count');
     const statusEl = root.getElementById('ebd-status');
 
+    let allSelected = true;
+
     function updateSelectedCount() {
-      const checked = root.querySelectorAll('.ebd-check:checked').length;
-      if (countEl) countEl.textContent = `${checked} selected`;
+      const checkedBoxes = Array.from(root.querySelectorAll('.ebd-check:checked'));
+      const checked = checkedBoxes.length;
+      if (countEl) {
+        if (!dedupeCheckbox?.checked && checked > 0) {
+          const uniqueCodes = new Set(
+            checkedBoxes.map((cb) => detectedState.episodes[Number(cb.dataset.index)]?.code).filter(Boolean)
+          ).size;
+          if (checked > uniqueCodes) {
+            countEl.textContent = `${checked} links (${uniqueCodes} ep${uniqueCodes === 1 ? '' : 's'}) selected`;
+            return;
+          }
+        }
+        countEl.textContent = `${checked} episode${checked === 1 ? '' : 's'} selected`;
+      }
     }
 
     function applyFilters() {
       const seasonVal = seasonSelect ? seasonSelect.value : 'ALL';
       const qualityVal = qualitySelect ? qualitySelect.value : 'ALL';
-      const items = root.querySelectorAll('.ep-item');
-      for (const item of items) {
-        const matchSeason = seasonVal === 'ALL' || item.dataset.season === seasonVal;
-        const matchQuality = qualityVal === 'ALL' || item.dataset.quality === qualityVal;
-        const match = matchSeason && matchQuality;
-        item.style.display = match ? 'flex' : 'none';
-        const cb = item.querySelector('.ebd-check');
-        if (cb) cb.checked = match;
+      const dedupeOn = Boolean(dedupeCheckbox?.checked);
+
+      const defaultOpt = qualitySelect?.querySelector('option[value="ALL"]');
+      if (defaultOpt) {
+        defaultOpt.textContent = dedupeOn ? 'Best Quality' : 'All Qualities';
       }
+
+      const items = Array.from(root.querySelectorAll('.ep-item'));
+      if (dedupeOn) {
+        const seasonMatches = detectedState.episodes.filter(
+          (ep) => seasonVal === 'ALL' || String(ep.season) === seasonVal
+        );
+        const { selected, duplicateCount, fallbackUrls } = parser.selectBestEpisodes(
+          seasonMatches,
+          qualityVal
+        );
+        const selectedSet = new Set(selected);
+        const fallbackSet = new Set(fallbackUrls);
+
+        for (const item of items) {
+          const cb = item.querySelector('.ebd-check');
+          const ep = detectedState.episodes[Number(cb?.dataset.index)];
+          const match = Boolean(ep) && selectedSet.has(ep);
+          item.style.display = match ? 'flex' : 'none';
+          if (cb) cb.checked = match;
+
+          const badge = item.querySelector('.badge');
+          if (badge && ep) {
+            const isFallback = match && fallbackSet.has(ep.url);
+            badge.classList.toggle('fallback', isFallback);
+            badge.title = isFallback
+              ? `Preferred ${qualityVal} unavailable; using ${ep.quality}`
+              : '';
+          }
+        }
+
+        if (dedupeNote) {
+          const noteParts = [];
+          if (duplicateCount > 0) {
+            noteParts.push(`${duplicateCount} dup${duplicateCount === 1 ? '' : 's'} hidden`);
+          }
+          if (fallbackUrls.length > 0) {
+            noteParts.push(`${fallbackUrls.length} fallback${fallbackUrls.length === 1 ? '' : 's'}`);
+          }
+          dedupeNote.textContent = noteParts.join(' • ');
+        }
+      } else {
+        for (const item of items) {
+          const matchSeason = seasonVal === 'ALL' || item.dataset.season === seasonVal;
+          const matchQuality = qualityVal === 'ALL' || item.dataset.quality === qualityVal;
+          const match = matchSeason && matchQuality;
+          item.style.display = match ? 'flex' : 'none';
+          const cb = item.querySelector('.ebd-check');
+          if (cb) cb.checked = match;
+
+          const badge = item.querySelector('.badge');
+          if (badge) {
+            badge.classList.remove('fallback');
+            badge.title = '';
+          }
+        }
+        if (dedupeNote) dedupeNote.textContent = '';
+      }
+
+      allSelected = true;
+      if (toggleAllBtn) toggleAllBtn.textContent = 'Select None';
       updateSelectedCount();
     }
 
     seasonSelect?.addEventListener('change', applyFilters);
-    qualitySelect?.addEventListener('change', applyFilters);
+    qualitySelect?.addEventListener('change', () => {
+      prefs.preferredQuality = qualitySelect.value;
+      savePreferences();
+      applyFilters();
+    });
+    dedupeCheckbox?.addEventListener('change', () => {
+      prefs.dedupeEnabled = dedupeCheckbox.checked;
+      savePreferences();
+      applyFilters();
+    });
 
-    let allSelected = true;
     toggleAllBtn?.addEventListener('click', () => {
       allSelected = !allSelected;
       for (const cb of root.querySelectorAll('.ebd-check')) {
@@ -387,6 +532,8 @@
       toggleAllBtn.textContent = allSelected ? 'Select None' : 'Select All';
       updateSelectedCount();
     });
+
+    applyFilters();
 
     root.getElementById('ebd-list')?.addEventListener('change', updateSelectedCount);
 
@@ -453,6 +600,7 @@
     }, 600);
   }
 
+  loadPreferences();
   scanPageForEpisodes();
   renderUI();
 
