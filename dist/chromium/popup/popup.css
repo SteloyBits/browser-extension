@@ -233,6 +233,11 @@ select {
   cursor: pointer;
 }
 
+.secondary-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .link-btn {
   background: none;
   border: none;
@@ -241,6 +246,11 @@ select {
   font-weight: 500;
   cursor: pointer;
   padding: 0;
+}
+
+.link-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .link-btn.danger {
@@ -271,7 +281,56 @@ select {
 .queue-item-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.icon-btn:hover {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.icon-btn.danger:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.queue-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.queue-error {
+  font-size: 11px;
+  color: #b91c1c;
+  line-height: 1.3;
+  word-break: break-word;
 }
 
 .progress-track {
@@ -279,12 +338,23 @@ select {
   background: #e5e7eb;
   border-radius: 999px;
   overflow: hidden;
+  position: relative;
 }
 
 .progress-fill {
   height: 100%;
   background: #4f46e5;
   transition: width 0.25s ease;
+}
+
+.progress-fill.indeterminate {
+  width: 35%;
+  animation: ebd-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes ebd-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
 }
 
 .hidden {

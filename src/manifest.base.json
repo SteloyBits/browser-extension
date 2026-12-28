@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Episode Batch Downloader",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Detects multi-episode download listings on a page and batch-downloads them into organized season folders.",
   "permissions": [
     "activeTab",

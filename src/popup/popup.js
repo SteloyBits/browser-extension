@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
 
-  const { api, parser } = global.EBD;
+  const { api, parser, format } = global.EBD;
   const PREFS_KEY = 'ebdPreferences';
 
   const tabs = document.querySelectorAll('.tab');
@@ -284,6 +284,25 @@
     switchTab('queue');
   });
 
+  function renderQueueActions(item) {
+    const id = escapeHtml(item.id);
+    const buttons = [];
+
+    if (item.status === 'completed' && item.downloadId !== null) {
+      buttons.push(`<button class="icon-btn" data-action="show" data-id="${id}" title="Show in folder" aria-label="Show in folder">📁</button>`);
+    }
+    if (item.status === 'failed' || item.status === 'cancelled') {
+      buttons.push(`<button class="icon-btn" data-action="retry" data-id="${id}" title="Retry download" aria-label="Retry download">↻</button>`);
+    }
+    if (item.status === 'queued' || item.status === 'resolving' || item.status === 'downloading') {
+      buttons.push(`<button class="icon-btn danger" data-action="cancel" data-id="${id}" title="Cancel download" aria-label="Cancel download">×</button>`);
+    } else {
+      buttons.push(`<button class="icon-btn danger" data-action="remove" data-id="${id}" title="Remove from queue" aria-label="Remove from queue">×</button>`);
+    }
+
+    return `<span class="queue-actions">${buttons.join('')}</span>`;
+  }
+
   function renderQueue(queueState) {
     const items = queueState?.items || [];
     const activeCount = items.filter(
@@ -300,6 +319,16 @@
     concurrencySelect.value = String(queueState?.concurrency || 2);
     pauseResumeBtn.textContent = queueState?.paused ? 'Resume' : 'Pause';
 
+    const doneCount = items.filter((i) => i.status === 'completed').length;
+    const failedCount = items.filter((i) => i.status === 'failed').length;
+    const clearableCount = items.filter(
+      (i) => i.status === 'completed' || i.status === 'cancelled'
+    ).length;
+
+    retryBtn.disabled = failedCount === 0;
+    clearBtn.disabled = clearableCount === 0;
+    cancelAllBtn.disabled = items.length === 0;
+
     if (items.length === 0) {
       queueSummaryEl.classList.add('hidden');
       queueEmptyEl.classList.remove('hidden');
@@ -307,18 +336,67 @@
       return;
     }
 
-    const doneCount = items.filter((i) => i.status === 'completed').length;
-    const failedCount = items.filter((i) => i.status === 'failed').length;
-    queueSummaryEl.textContent = `${doneCount}/${items.length} completed • ${activeCount} active • ${failedCount} failed`;
+    const totalSpeed = items.reduce(
+      (sum, i) => sum + (i.status === 'downloading' && i.bytesPerSec > 0 ? i.bytesPerSec : 0),
+      0
+    );
+    const summaryParts = [
+      `${doneCount}/${items.length} completed`,
+      `${activeCount} active`,
+      `${failedCount} failed`
+    ];
+    const totalSpeedLabel = format.formatSpeed(totalSpeed);
+    if (totalSpeedLabel) {
+      summaryParts.push(totalSpeedLabel);
+    }
+    queueSummaryEl.textContent = summaryParts.join(' • ');
     queueSummaryEl.classList.remove('hidden');
 
     queueEmptyEl.classList.add('hidden');
     queueListEl.innerHTML = items.map((item) => {
-      const pct = item.totalBytes > 0
+      const hasTotal = item.totalBytes > 0;
+      const pct = hasTotal
         ? Math.min(100, Math.round(((item.bytesReceived || 0) / item.totalBytes) * 100))
         : (item.status === 'completed' ? 100 : 0);
-      const showBar = item.status === 'downloading' && item.totalBytes > 0;
-      const statusLabel = showBar ? `${pct}%` : item.status;
+      const isDownloading = item.status === 'downloading';
+      const isResolving = item.status === 'resolving';
+      const showDeterminate = isDownloading && hasTotal;
+      const showIndeterminate = isResolving || (isDownloading && !hasTotal);
+      const statusLabel = showDeterminate ? `${pct}%` : item.status;
+
+      let metaHtml = '';
+      if (isDownloading) {
+        const sizeText = hasTotal
+          ? `${format.formatBytes(item.bytesReceived || 0)} / ${format.formatBytes(item.totalBytes)}`
+          : format.formatBytes(item.bytesReceived || 0);
+        const rateParts = [];
+        const speedText = format.formatSpeed(item.bytesPerSec);
+        const etaText = format.formatEta(item.etaSeconds);
+        if (speedText) rateParts.push(speedText);
+        if (etaText) rateParts.push(`ETA ${etaText}`);
+        metaHtml = `
+          <div class="queue-meta">
+            <span>${escapeHtml(sizeText)}</span>
+            <span>${escapeHtml(rateParts.join(' • '))}</span>
+          </div>
+        `;
+      } else if (isResolving) {
+        metaHtml = `<div class="queue-meta"><span>Resolving hoster link…</span><span></span></div>`;
+      }
+
+      let errorHtml = '';
+      if (item.status === 'failed' && item.error) {
+        const readableError = format.formatErrorReason(item.error);
+        const titleAttr = readableError !== item.error ? ` title="${escapeHtml(item.error)}"` : '';
+        errorHtml = `<div class="queue-error"${titleAttr}>${escapeHtml(readableError)}</div>`;
+      }
+
+      let progressHtml = '';
+      if (showDeterminate) {
+        progressHtml = `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`;
+      } else if (showIndeterminate) {
+        progressHtml = `<div class="progress-track"><div class="progress-fill indeterminate"></div></div>`;
+      }
 
       return `
         <div class="item queue-item">
@@ -326,12 +404,31 @@
             <span class="ep-code">${escapeHtml(item.code)}</span>
             <span class="ep-label" title="${escapeHtml(item.relativePath)}">${escapeHtml(item.relativePath)}</span>
             <span class="status-pill status-${escapeHtml(item.status)}">${escapeHtml(statusLabel)}</span>
+            ${renderQueueActions(item)}
           </div>
-          ${showBar ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}
+          ${progressHtml}
+          ${metaHtml}
+          ${errorHtml}
         </div>
       `;
     }).join('');
   }
+
+  queueListEl.addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-action][data-id]');
+    if (!btn) return;
+    const { action, id } = btn.dataset;
+
+    let msgType = null;
+    if (action === 'show') msgType = 'SHOW_IN_FOLDER';
+    else if (action === 'retry') msgType = 'RETRY_ITEM';
+    else if (action === 'cancel') msgType = 'CANCEL_ITEM';
+    else if (action === 'remove') msgType = 'REMOVE_ITEM';
+    if (!msgType) return;
+
+    const res = await api.runtime.sendMessage({ type: msgType, id });
+    if (res?.state) renderQueue(res.state);
+  });
 
   async function refreshQueue() {
     try {
